@@ -3,6 +3,7 @@ import base64
 import json
 from pathlib import Path
 from scripts.icon_pack import embedded_script
+from scripts.offline_snapshot import fit_snapshot
 from scripts.project_runtime import publish_html
 
 ROOT = Path(__file__).resolve().parent
@@ -34,8 +35,6 @@ if (WEB / "project-background.webp").exists():
 template = template.replace("__PROJECT_ART__", art).replace("__PROJECT_BG__", background)
 snapshot = json.loads((ROOT / "data/snapshot.json").read_text())
 from scripts.snapshot_codec import encode, decode
-payload = encode(snapshot)
-assert decode(payload) == snapshot
 needle = 'JSON.parse($("snapshot").textContent)'
 assert template.count(needle) == 1
 template = template.replace(needle, 'await decodeEmbeddedSnapshot($("snapshot").textContent)')
@@ -44,6 +43,10 @@ end = template.index("</script>", start)
 assert start >= 0
 decoder = "async function decodeEmbeddedSnapshot(text){\n const obj=JSON.parse(text);\n if(obj.codec!==\"gzip-v1\")return obj;\n try {\n  const bytes=Uint8Array.from(atob(obj.data),c=>c.charCodeAt(0));\n  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream(\"gzip\"));\n  return JSON.parse(await new Response(stream).text());\n } catch(error) {\n  const response=await fetch(\"https://raw.githubusercontent.com/Freebielife/Lambo/main/data/snapshot.json?v=\"+Date.now(),{cache:\"no-store\"});\n  if(!response.ok)throw error;\n  const next=await response.json();\n  if(next.token!==obj.token||next.schema!==1||next.updated<obj.updated)throw error;\n  return next;\n }\n}\n"
 template = template[:start+8] + "(async()=>{\\n".replace("\\n","\n") + decoder + template[start+8:end] + "\n})().catch(error=>{console.error(error);const status=document.getElementById('syncStatus');if(status)status.textContent='Не удалось загрузить данные / Data unavailable';});" + template[end:]
+limit = json.loads((ROOT / "project.json").read_text()).get("max_html_bytes", 2_500_000)
+budget = limit - len(template.replace("__SNAPSHOT__", "").encode("utf-8"))
+view, payload = fit_snapshot(snapshot, budget, encode)
+assert decode(payload) == view
 result = template.replace("__SNAPSHOT__", payload)
 if any(x in result for x in ("/*APP*/", "/*STYLE*/", "/*LOADER*/", "/*MARKET_CAP*/",
                              "__PROJECT_ART__", "__PROJECT_BG__", "__BADGE_")):
